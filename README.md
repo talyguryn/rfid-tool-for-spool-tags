@@ -38,7 +38,11 @@ Spool brand is set to "Generic" and size is set to 1 kg to simplify the UI.
 
 ## 3d-printed enclosure
 
-Will be added later.
+### 26 may 2026 — Initial version
+
+Fisrt rough version. Requires manual placing of the components inside the enclosure and soldering wires to the PCB. No mounting holes for the PCB.
+
+https://www.printables.com/model/1735024-rfid-readerwriter-tool-for-spool-tags
 
 ## Wiring
 
