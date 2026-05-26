@@ -1,588 +1,1075 @@
 #include <Arduino.h>
-#include <FS.h>
 #include <SPI.h>
-#include <WiFi.h>
-#include <ESPmDNS.h>
-#include <WebServer.h>
-#include <Update.h>
-#include <LittleFS.h>
-#include "includes.h"
+#include <Arduino_GFX_Library.h>
+#include <mbedtls/aes.h>
+#include "MFRC522/MFRC522.h"
+#include "AES/AES.h"
 
-#define SS_PIN 5
-#define RST_PIN 21
-#define SPK_PIN 27
+// -----------------------------
+// Hardware pins (ESP32)
+// -----------------------------
+#define RFID_SS_PIN 5
+#define RFID_RST_PIN 21
+#define RFID_SCK_PIN 18
+#define RFID_MISO_PIN 19
+#define RFID_MOSI_PIN 23
+#define BUZZER_PIN 27
+#define BTN_PIN 26
 
-// Forward declarations
-void loadConfig();
-void handleConfig();
-void handleIndex();
-void handleDb();
-void handleConfigP();
-void handleSpoolData();
-void handleFwUpdate();
-void handleDbUpdate();
-void handle404();
-void createKey();
-void updateFw();
-String GetMaterialLength(String materialWeight);
-String errorMsg(int errnum);
-String split(String str, String from, String to);
-bool instr(String str, String search);
+#define TFT_CS_PIN 15
+#define TFT_DC_PIN 2
+#define TFT_RST_PIN 4
 
-MFRC522 mfrc522(SS_PIN, RST_PIN);
+// -----------------------------
+// UI timing
+// -----------------------------
+#define BTN_DEBOUNCE_MS 50
+#define SHORT_PRESS_MIN_MS 40
+#define LONG_PRESS_MS 650
+#define TAG_POLL_MS 40
+#define TAG_PRESENCE_CHECK_MS 500
+#define REPEAT_UID_COOLDOWN_MS 1200
+#define RFID_REINIT_MS 3000
+#define TAG_NEARBY_TIMEOUT_MS 8000
+#define TAG_AUTO_WRITE_DELAY_MS 1000
+#define TAG_AUTO_WRITE_DURATION_MS 3000
+
+// -----------------------------
+// Colors and layout
+// -----------------------------
+#define COLOR_BLACK 0x0000
+#define COLOR_WHITE 0xFFFF
+#define COLOR_CYAN 0x07FF
+#define COLOR_MUTED 0x7BEF
+
+#define UI_CENTER_X 120
+#define UI_CENTER_Y 120
+#define UI_RING_OUTER_R 115
+#define UI_RING_INNER_R 110
+#define UI_GENERIC_Y 56
+#define UI_TYPE_Y 92
+#define UI_COLOR_Y 134
+#define UI_STATUS_Y 182
+#define UI_WEIGHT_Y 198
+#define UI_COUNTDOWN_Y 154
+#define UI_ARROW_TIP_X 40
+#define UI_ARROW_BASE_X 30
+
+struct PlasticOption {
+  const char *name;
+  const char *code;
+};
+
+struct ColorOption {
+  const char *name;
+  const char *hex;
+  uint16_t rgb565;
+};
+
+enum ActiveField {
+  FIELD_TYPE = 0,
+  FIELD_COLOR = 1
+};
+
+enum MessageTone {
+  TONE_OK,
+  TONE_ERROR,
+  TONE_BOOT,
+  TONE_DETECT
+};
+
+const PlasticOption kTypes[] = {
+  {"PLA",  "00001"},
+  {"PLA-Silk", "00002"},
+  {"PETG", "00003"},
+  {"ABS",  "00004"},
+  {"TPU",  "00005"},
+  // {"PLA-CF",   "00006"},
+  {"ASA",  "00007"},
+  // {"PA",       "00008"},
+  // {"PA-CF",    "00009"},
+  // {"BVOH",     "00010"},
+  // {"PVA",      "00011"},
+  // {"HIPS",     "00012"},
+  // {"PET-CF",   "00013"},
+  // {"PETG-CF",  "00014"},
+  // {"PA6-CF",   "00015"},
+  // {"PAHT-CF",  "00016"},
+  // {"PPS",      "00017"},
+  // {"PPS-CF",   "00018"},
+  // {"PP",       "00019"},
+  // {"PET",      "00020"},
+  // {"PC",       "00021"}
+};
+
+// Add new color as: {"Name", "RRGGBB", 0xRGB565}
+// Use https://rgbcolorpicker.com/565 to get correct RGB565
+const ColorOption kColors[] = {
+  {"Yellow", "FEFF01", 0xFFE0},
+  {"White",  "FFFFFF", 0xFFFF},
+  {"Black",  "000000", 0x0000},
+  {"Red",    "EE301A", 0xE904},
+  {"Green",  "52D048", 0x4E49},
+  {"Blue",   "1200F6", 0x181F},
+  {"Orange", "F38E24", 0xFC64},
+  {"Gray",   "9C9E9C", 0x9CF3},
+  {"Purple", "B700F3", 0xB01E},
+  {"Cyan",   "00FEBE", 0x07F7}
+};
+
+const uint8_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);
+const uint8_t kColorCount = sizeof(kColors) / sizeof(kColors[0]);
+
+Arduino_DataBus *displayBus = new Arduino_HWSPI(TFT_DC_PIN, TFT_CS_PIN);
+Arduino_GFX *tft = new Arduino_GC9A01(displayBus, TFT_RST_PIN, 0, true);
+MFRC522 mfrc522(RFID_SS_PIN, RFID_RST_PIN);
 MFRC522::MIFARE_Key key;
 MFRC522::MIFARE_Key ekey;
-WebServer webServer(80);
 AES aes;
-File upFile;
-String upMsg;
-MD5Builder md5;
 
-IPAddress Server_IP(10, 1, 0, 1);
-IPAddress Subnet_Mask(255, 255, 255, 0);
-String spoolData = "AB1240276A210100100000FF016500000100000000000000";
-String AP_SSID = "K2_RFID";
-String AP_PASS = "password";
-String WIFI_SSID = "";
-String WIFI_PASS = "";
-String WIFI_HOSTNAME = "k2.local";
-String PRINTER_HOSTNAME = "";
-bool encrypted = false;
+const uint8_t kLegacyDataKey[16] = {
+  72, 64, 67, 70, 107, 82, 110, 122,
+  64, 75, 65, 116, 66, 74, 112, 50
+};
 
+ActiveField activeField = FIELD_TYPE;
+uint8_t selectedType = 0;
+uint8_t selectedColor = 0;
+String statusLine = "Ready";
+String uiTypeText = "PETG";
+String uiColorText = "Yellow";
+uint16_t uiRingColor = 0xFFE0;
+bool uiDirty = true;
 
-void setup()
-{
-  LittleFS.begin(true);
-  loadConfig();
-  SPI.begin();
-  mfrc522.PCD_Init();
-  key = {255, 255, 255, 255, 255, 255};
-  pinMode(SPK_PIN, OUTPUT);
-  if (AP_SSID == "" || AP_PASS == "")
-  {
-    AP_SSID = "K2_RFID";
-    AP_PASS = "password";
-  }
-  WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
-  WiFi.softAP(AP_SSID.c_str(), AP_PASS.c_str());
-  WiFi.softAPConfig(Server_IP, Server_IP, Subnet_Mask);
+bool btnWasDown = false;
+bool consumeButtonRelease = false;
+bool btnLongHandled = false;
+unsigned long btnDownMs = 0;
+unsigned long lastBtnEdgeMs = 0;
 
-  if (WIFI_SSID != "" && WIFI_PASS != "")
-  {
-    WiFi.setAutoReconnect(true);
-    WiFi.hostname(WIFI_HOSTNAME);
-    WiFi.begin(WIFI_SSID.c_str(), WIFI_PASS.c_str());
-    if (WiFi.waitForConnectResult() == WL_CONNECTED)
-    {
-      IPAddress LAN_IP = WiFi.localIP();
-    }
-  }
-  if (WIFI_HOSTNAME != "")
-  {
-    String mdnsHost = WIFI_HOSTNAME;
-    mdnsHost.replace(".local", "");
-    MDNS.begin(mdnsHost.c_str());
-  }
+unsigned long lastTagPollMs = 0;
+unsigned long lastTagPresenceCheckMs = 0;
+unsigned long lastRfidInitMs = 0;
+unsigned long lastUidSeenMs = 0;
+unsigned long lastTagDetectMs = 0;
+unsigned long tagNearbySinceMs = 0;
+String lastUidSeen;
+bool rfidOnline = false;
+bool tagNearby = false;
+bool tagWriteDone = false;
+bool tagProfileReady = false;
+String tagTypeText = "";
+String tagColorText = "";
+uint16_t tagRingColor = COLOR_WHITE;
+unsigned long lastBeepMs = 0;
 
-  webServer.on("/config", HTTP_GET, handleConfig);
-  webServer.on("/index.html", HTTP_GET, handleIndex);
-  webServer.on("/", HTTP_GET, handleIndex);
-  webServer.on("/material_database.json", HTTP_GET, handleDb);
-  webServer.on("/config", HTTP_POST, handleConfigP);
-  webServer.on("/spooldata", HTTP_POST, handleSpoolData);
-  webServer.on("/update.html", HTTP_POST, []() {
-    webServer.send(200, "text/plain", upMsg);
-    delay(1000);
-    ESP.restart();
-  }, []() {
-    handleFwUpdate();
-  });
-  webServer.on("/updatedb.html", HTTP_POST, []() {
-    webServer.send(200, "text/plain", upMsg);
-    delay(1000);
-    ESP.restart();
-  }, []() {
-    handleDbUpdate();
-  });
-  webServer.onNotFound(handle404);
-  webServer.begin();
+bool countdownUiPrepared = false;
+uint16_t countdownLastDeg = 0;
+int countdownLastSecs = -1;
+
+void markUiDirty() { uiDirty = true; }
+void updateStatus(const String &text) {
+  statusLine = text;
+  markUiDirty();
 }
 
+void updateSelectHint() {
+  updateStatus((activeField == FIELD_TYPE) ? "select type" : "select color");
+}
 
-void loop()
-{
-  webServer.handleClient();
-  if (!mfrc522.PICC_IsNewCardPresent())
-    return;
+void beep(MessageTone toneType) {
+  unsigned long now = millis();
 
-  if (!mfrc522.PICC_ReadCardSerial())
-    return;
-
-  encrypted = false;
-
-  MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
-  if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI && piccType != MFRC522::PICC_TYPE_MIFARE_1K && piccType != MFRC522::PICC_TYPE_MIFARE_4K)
-  {
-    tone(SPK_PIN, 400, 400);
-    delay(2000);
+  if (toneType == TONE_BOOT) {
+    tone(BUZZER_PIN, 1700, 120);
+    lastBeepMs = now;
     return;
   }
 
-  createKey();
+  if (toneType == TONE_DETECT && (now - lastBeepMs) < 160) return;
+  if (toneType == TONE_ERROR && (now - lastBeepMs) < 450) return;
 
-  MFRC522::StatusCode status;
-  status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 7, &key, &(mfrc522.uid));
-  if (status != MFRC522::STATUS_OK)
-  {
-    if (!mfrc522.PICC_IsNewCardPresent())
-      return;
-    if (!mfrc522.PICC_ReadCardSerial())
-      return;
-    status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 7, &ekey, &(mfrc522.uid));
-    if (status != MFRC522::STATUS_OK)
-    {
-      tone(SPK_PIN, 400, 150);
-      delay(300);
-      tone(SPK_PIN, 400, 150);
-      delay(2000);
-      return;
-    }
-    encrypted = true;
+  if (toneType == TONE_OK) {
+    tone(BUZZER_PIN, 1900, 70);
+    lastBeepMs = now;
+    return;
+  }
+  if (toneType == TONE_DETECT) {
+    tone(BUZZER_PIN, 1100, 35);
+    lastBeepMs = now;
+    return;
+  }
+  tone(BUZZER_PIN, 450, 170);
+  lastBeepMs = now;
+}
+
+void selectDisplayBus() {
+  digitalWrite(RFID_SS_PIN, HIGH);
+}
+
+void selectRfidBus() {
+  digitalWrite(TFT_CS_PIN, HIGH);
+}
+
+void drawCenteredText(const String &text, int16_t y, uint8_t size, uint16_t color) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  tft->setTextSize(size);
+  tft->getTextBounds(text.c_str(), 0, y, &x1, &y1, &w, &h);
+  int16_t x = UI_CENTER_X - (w / 2);
+  tft->setCursor(x, y);
+  tft->setTextColor(color);
+  tft->print(text);
+}
+
+// Center text both horizontally and vertically around UI_CENTER_X / UI_CENTER_Y.
+void drawFullyCenteredText(const String &text, uint8_t size, uint16_t color) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  tft->setTextSize(size);
+  tft->getTextBounds(text.c_str(), 0, 0, &x1, &y1, &w, &h);
+  int16_t cx = UI_CENTER_X - w / 2 - x1;
+  int16_t cy = UI_CENTER_Y - h / 2 - y1;
+  tft->setCursor(cx, cy);
+  tft->setTextColor(color);
+  tft->print(text);
+}
+
+void drawActiveFieldMarker() {
+  if (activeField == FIELD_TYPE) {
+    tft->fillTriangle(UI_ARROW_TIP_X, UI_TYPE_Y + 4 + 5,
+                      UI_ARROW_BASE_X, UI_TYPE_Y + 4,
+                      UI_ARROW_BASE_X, UI_TYPE_Y + 4 + 10,
+                      COLOR_WHITE);
+  } else {
+    tft->fillTriangle(UI_ARROW_TIP_X, UI_COLOR_Y + 5,
+                      UI_ARROW_BASE_X, UI_COLOR_Y,
+                      UI_ARROW_BASE_X, UI_COLOR_Y + 10,
+                      COLOR_WHITE);
+  }
+}
+
+void drawUiRing(uint16_t color) {
+  tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
+               0.0f, 360.0f, color);
+}
+
+void drawUiFull() {
+  selectDisplayBus();
+  tft->fillScreen(COLOR_BLACK);
+
+  drawUiRing(uiRingColor);
+
+  drawCenteredText("GENERIC", UI_GENERIC_Y, 1, COLOR_MUTED);
+  drawCenteredText(uiTypeText, UI_TYPE_Y, 3, COLOR_WHITE);
+  drawCenteredText(uiColorText, UI_COLOR_Y, 2, COLOR_WHITE);
+  drawCenteredText(statusLine, UI_STATUS_Y, 1, COLOR_CYAN);
+  drawActiveFieldMarker();
+}
+
+void clearCenteredTextArea(const String &oldText,
+                           const String &newText,
+                           int16_t y,
+                           uint8_t size,
+                           uint8_t padX,
+                           uint8_t padY) {
+  int16_t x1a, y1a, x1b, y1b;
+  uint16_t wa, ha, wb, hb;
+  tft->setTextSize(size);
+  tft->getTextBounds(oldText.c_str(), 0, y, &x1a, &y1a, &wa, &ha);
+  tft->getTextBounds(newText.c_str(), 0, y, &x1b, &y1b, &wb, &hb);
+  int16_t xa = UI_CENTER_X - (wa / 2);
+  int16_t xb = UI_CENTER_X - (wb / 2);
+
+  int16_t left = min(xa, xb) - (int16_t)padX;
+  int16_t right = max((int16_t)(xa + wa), (int16_t)(xb + wb)) + (int16_t)padX;
+  int16_t top = y - (int16_t)padY;
+  int16_t height = max((uint16_t)(ha + (padY * 2)), (uint16_t)(hb + (padY * 2)));
+
+  if (left < 0) left = 0;
+  if (right > 239) right = 239;
+  if (top < 0) top = 0;
+  tft->fillRect(left, top, right - left + 1, height, COLOR_BLACK);
+}
+
+void clearCenteredTextLine(const String &text, int16_t y, uint8_t size, uint8_t padX, uint8_t padY) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  tft->setTextSize(size);
+  tft->getTextBounds(text.c_str(), 0, y, &x1, &y1, &w, &h);
+  int16_t x = UI_CENTER_X - (w / 2);
+  int16_t left = x - (int16_t)padX;
+  int16_t top = y - (int16_t)padY;
+  int16_t width = (int16_t)w + (int16_t)(padX * 2);
+  int16_t height = (int16_t)h + (int16_t)(padY * 2);
+  if (left < 0) left = 0;
+  if (top < 0) top = 0;
+  if (left + width > 240) width = 240 - left;
+  if (top + height > 240) height = 240 - top;
+  if (width > 0 && height > 0) tft->fillRect(left, top, width, height, COLOR_BLACK);
+}
+
+void drawTagFocusRing() {
+  drawUiRing(tagRingColor);
+}
+
+void drawTagFocusUi() {
+  selectDisplayBus();
+  tft->fillScreen(COLOR_BLACK);
+  drawTagFocusRing();
+
+  uint8_t textSize = 3;
+  if (tagTypeText.length() <= 4) textSize = 4;
+  drawFullyCenteredText(tagTypeText, textSize, COLOR_WHITE);
+
+  clearCenteredTextLine("hold tag for writing", UI_STATUS_Y, 1, 2, 1);
+  drawCenteredText("hold tag for writing", UI_STATUS_Y, 1, COLOR_MUTED);
+}
+
+void resetCountdownUi() {
+  countdownUiPrepared = false;
+  countdownLastDeg = 0;
+  countdownLastSecs = -1;
+}
+
+void drawCountdownBaseUi() {
+  selectDisplayBus();
+  // If tag focus screen is already visible, keep the ring and refresh only inner text.
+  if (tagNearby && tagProfileReady) {
+    tft->fillRect(30, 74, 180, 96, COLOR_BLACK);
+  } else {
+    tft->fillScreen(COLOR_BLACK);
+    drawUiRing(tagRingColor);
   }
 
-  byte blockData[17];
-  byte encData[16];
-  int blockID = 4;
-  for (int i = 0; i < spoolData.length(); i += 16)
-  {
-    spoolData.substring(i, i + 16).getBytes(blockData, 17);
-    if (blockID >= 4 && blockID < 7)
-    {
-      aes.encrypt(1, blockData, encData);
-      mfrc522.MIFARE_Write(blockID, encData, 16);
-    }
-    blockID++;
+  uint8_t textSize = 3;
+  if (uiTypeText.length() <= 4) textSize = 4;
+  drawFullyCenteredText(uiTypeText, textSize, COLOR_WHITE);
+
+  clearCenteredTextLine("hold tag for writing", UI_STATUS_Y, 1, 2, 1);
+  drawCenteredText("hold tag for writing", UI_STATUS_Y, 1, COLOR_MUTED);
+  tft->fillRect(70, UI_COUNTDOWN_Y - 1, 100, 12, COLOR_BLACK);
+
+  countdownUiPrepared = true;
+  countdownLastDeg = 0;
+  countdownLastSecs = -1;
+}
+
+// Draw tag focus screen with a color progress arc (0.0 - 1.0) filling the ring.
+void drawTagFocusProgress(float p) {
+  if (!countdownUiPrepared) drawCountdownBaseUi();
+
+  selectDisplayBus();
+
+  uint16_t writeColor = kColors[selectedColor].rgb565;
+  uint16_t targetDeg = (uint16_t)(p * 360.0f);
+  if (targetDeg > 360) targetDeg = 360;
+  if (targetDeg > countdownLastDeg) {
+    // Draw only the new arc segment; base ring is static to avoid flicker.
+    tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
+                 (float)countdownLastDeg, (float)targetDeg, writeColor);
+    countdownLastDeg = targetDeg;
   }
 
-  if (!encrypted)
-  {
-    byte buffer[18];
-    byte byteCount = sizeof(buffer);
-    byte block = 7;
-    status = mfrc522.MIFARE_Read(block, buffer, &byteCount);
-    int y = 0;
-    for (int i = 10; i < 16; i++)
-    {
-      buffer[i] = ekey.keyByte[y];
-      y++;
+  int secsLeft = (int)((1.0f - p) * TAG_AUTO_WRITE_DURATION_MS / 1000.0f) + 1;
+  if (secsLeft < 1) secsLeft = 1;
+  if (secsLeft != countdownLastSecs) {
+    tft->fillRect(70, UI_COUNTDOWN_Y - 1, 100, 12, COLOR_BLACK);
+    drawCenteredText(String(secsLeft) + "...", UI_COUNTDOWN_Y, 1, COLOR_WHITE);
+    countdownLastSecs = secsLeft;
+  }
+}
+
+void renderUiIfNeeded() {
+  bool tagFocusMode = tagNearby;
+  if (!uiDirty) return;
+
+  static bool firstFrame = true;
+  static bool prevTagFocusMode = false;
+  static uint16_t prevRingColor = 0;
+  static String prevTypeText;
+  static String prevColorText;
+  static String prevStatus;
+  static ActiveField prevField = FIELD_TYPE;
+
+  if (tagFocusMode) {
+    if (tagProfileReady) {
+      drawTagFocusUi();
+    } else {
+      selectDisplayBus();
+      tft->fillScreen(COLOR_BLACK);
+      drawUiRing(COLOR_MUTED);
+      drawCenteredText("Reading tag...", UI_CENTER_Y - 4, 1, COLOR_WHITE);
+      drawCenteredText("hold steady", UI_STATUS_Y, 1, COLOR_MUTED);
     }
-    for (int i = 0; i < 6; i++)
-    {
-      buffer[i] = ekey.keyByte[i];
+    firstFrame = false;
+    prevTagFocusMode = true;
+    prevRingColor = uiRingColor;
+    prevTypeText = uiTypeText;
+    prevColorText = uiColorText;
+    prevStatus = statusLine;
+    prevField = activeField;
+    uiDirty = false;
+    return;
+  }
+
+  if (firstFrame || prevTagFocusMode || uiRingColor != prevRingColor) {
+    drawUiFull();
+    firstFrame = false;
+    prevTagFocusMode = false;
+    prevRingColor = uiRingColor;
+    prevTypeText = uiTypeText;
+    prevColorText = uiColorText;
+    prevStatus = statusLine;
+    prevField = activeField;
+    uiDirty = false;
+    return;
+  }
+
+  if (statusLine != prevStatus) {
+    // Status strip intersects ring at this Y; full redraw avoids black cuts.
+    drawUiFull();
+    prevRingColor = uiRingColor;
+    prevTypeText = uiTypeText;
+    prevColorText = uiColorText;
+    prevStatus = statusLine;
+    prevField = activeField;
+    prevTagFocusMode = false;
+    uiDirty = false;
+    return;
+  }
+
+  if (activeField != prevField) {
+    // Full redraw avoids ring artifacts around the selector marker.
+    drawUiFull();
+    prevRingColor = uiRingColor;
+    prevTypeText = uiTypeText;
+    prevColorText = uiColorText;
+    prevStatus = statusLine;
+    prevField = activeField;
+    prevTagFocusMode = false;
+    uiDirty = false;
+    return;
+  }
+
+  selectDisplayBus();
+
+  if (uiTypeText != prevTypeText) {
+    clearCenteredTextArea(prevTypeText, uiTypeText, UI_TYPE_Y, 3, 4, 2);
+    drawCenteredText(uiTypeText, UI_TYPE_Y, 3, COLOR_WHITE);
+    if (activeField == FIELD_TYPE) {
+      tft->fillRect(UI_ARROW_BASE_X - 2, UI_TYPE_Y - 1, 16, 14, COLOR_BLACK);
+      drawActiveFieldMarker();
     }
-    mfrc522.MIFARE_Write(7, buffer, 16);
+  }
+
+  if (uiColorText != prevColorText) {
+    clearCenteredTextArea(prevColorText, uiColorText, UI_COLOR_Y, 2, 4, 2);
+    drawCenteredText(uiColorText, UI_COLOR_Y, 2, COLOR_WHITE);
+    if (activeField == FIELD_COLOR) {
+      tft->fillRect(UI_ARROW_BASE_X - 2, UI_COLOR_Y - 1, 16, 14, COLOR_BLACK);
+      drawActiveFieldMarker();
+    }
+  }
+
+  prevRingColor = uiRingColor;
+  prevTypeText = uiTypeText;
+  prevColorText = uiColorText;
+  prevStatus = statusLine;
+  prevField = activeField;
+  prevTagFocusMode = false;
+  uiDirty = false;
+}
+
+bool initRfid() {
+  selectRfidBus();
+  SPI.begin(RFID_SCK_PIN, RFID_MISO_PIN, RFID_MOSI_PIN, RFID_SS_PIN);
+  pinMode(RFID_RST_PIN, OUTPUT);
+  digitalWrite(RFID_RST_PIN, LOW);
+  delay(2);
+  digitalWrite(RFID_RST_PIN, HIGH);
+  delay(2);
+  mfrc522.PCD_Reset();
+  delay(5);
+  mfrc522.PCD_Init();
+  mfrc522.PCD_SetAntennaGain(MFRC522::RxGain_max);
+  mfrc522.PCD_AntennaOn();
+
+  byte version = mfrc522.PCD_ReadRegister(MFRC522::VersionReg);
+  if (version == 0x00 || version == 0xFF) {
+    rfidOnline = false;
+    updateStatus("RFID not found");
+    return false;
+  }
+
+  for (byte i = 0; i < 6; i++) key.keyByte[i] = 0xFF;
+
+  rfidOnline = true;
+  updateStatus("RFID v" + String(version, HEX));
+  return true;
+}
+
+void createDerivedKeyFromUid() {
+  byte uidBuf[16];
+  byte outBuf[16];
+  byte x = 0;
+  for (byte i = 0; i < 16; i++) {
+    // Keep legacy ESP32 behavior: derive key from the first 4 UID bytes only.
+    if (x >= 4) x = 0;
+    uidBuf[i] = mfrc522.uid.uidByte[x++];
+  }
+  aes.encrypt(0, uidBuf, outBuf);
+  for (byte i = 0; i < 6; i++) ekey.keyByte[i] = outBuf[i];
+}
+
+bool authenticateBlock(byte block) {
+  (void)block;
+  const byte authBlock = 7;  // Legacy ESP flow authenticates trailer block for sector 1.
+
+  MFRC522::StatusCode status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(
+    MFRC522::PICC_CMD_MF_AUTH_KEY_A,
+    authBlock,
+    &key,
+    &(mfrc522.uid)
+  );
+  if (status == MFRC522::STATUS_OK) return true;
+
+  // Legacy fallback: after a failed auth the card goes to HALT.
+  // Use WUPA (not REQA) so halted cards respond too.
+  mfrc522.PCD_StopCrypto1();
+  byte atqa[2];
+  byte atqaSize = sizeof(atqa);
+  MFRC522::StatusCode wakeResult = mfrc522.PICC_WakeupA(atqa, &atqaSize);
+  if (wakeResult != MFRC522::STATUS_OK && wakeResult != MFRC522::STATUS_COLLISION) {
+    return false;
+  }
+  if (!mfrc522.PICC_ReadCardSerial()) {
+    return false;
+  }
+
+  mfrc522.PCD_StopCrypto1();
+
+  status = (MFRC522::StatusCode)mfrc522.PCD_Authenticate(
+    MFRC522::PICC_CMD_MF_AUTH_KEY_A,
+    authBlock,
+    &ekey,
+    &(mfrc522.uid)
+  );
+  return status == MFRC522::STATUS_OK;
+}
+
+bool readCardRaw(uint8_t out[48], String &errorOut) {
+  selectRfidBus();
+  if (!authenticateBlock(4)) {
+    errorOut = "!AUTH";
+    return false;
+  }
+
+  byte buffer[18];
+  uint8_t offset = 0;
+  for (byte block = 4; block <= 6; block++) {
+    byte size = sizeof(buffer);
+    MFRC522::StatusCode status = (MFRC522::StatusCode)mfrc522.MIFARE_Read(block, buffer, &size);
+    if (status != MFRC522::STATUS_OK) {
+      errorOut = "!READ" + String(block);
+      return false;
+    }
+    memcpy(out + offset, buffer, 16);
+    offset += 16;
   }
 
   mfrc522.PICC_HaltA();
   mfrc522.PCD_StopCrypto1();
-  tone(SPK_PIN, 1000, 200);
-  delay(2000);
+  errorOut = "";
+  return true;
 }
 
-void createKey()
-{
-  int x = 0;
-  byte uid[16];
-  byte bufOut[16];
-  for (int i = 0; i < 16; i++)
-  {
-    if (x >= 4)
-      x = 0;
-    uid[i] = mfrc522.uid.uidByte[x];
-    x++;
-  }
-  aes.encrypt(0, uid, bufOut);
-  for (int i = 0; i < 6; i++)
-  {
-    ekey.keyByte[i] = bufOut[i];
-  }
-}
-
-void handleIndex()
-{
-  webServer.send_P(200, "text/html", indexData);
-}
-
-void handle404()
-{
-  webServer.send(404, "text/plain", "Not Found");
-}
-
-void handleConfig()
-{
-  String htmStr = AP_SSID + "|-|" + WIFI_SSID + "|-|" + WIFI_HOSTNAME + "|-|" + PRINTER_HOSTNAME;
-  webServer.setContentLength(htmStr.length());
-  webServer.send(200, "text/plain", htmStr);
-}
-
-void handleConfigP()
-{
-  if (webServer.hasArg("ap_ssid") && webServer.hasArg("ap_pass") && webServer.hasArg("wifi_ssid") && webServer.hasArg("wifi_pass") && webServer.hasArg("wifi_host") && webServer.hasArg("printer_host"))
-  {
-    AP_SSID = webServer.arg("ap_ssid");
-    if (!webServer.arg("ap_pass").equals("********"))
-    {
-      AP_PASS = webServer.arg("ap_pass");
-    }
-    WIFI_SSID = webServer.arg("wifi_ssid");
-    if (!webServer.arg("wifi_pass").equals("********"))
-    {
-      WIFI_PASS = webServer.arg("wifi_pass");
-    }
-    WIFI_HOSTNAME = webServer.arg("wifi_host");
-    PRINTER_HOSTNAME = webServer.arg("printer_host");
-    File file = LittleFS.open("/config.ini", "w");
-    if (file)
-    {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\n");
-      file.close();
-    }
-    String htmStr = "OK";
-    webServer.setContentLength(htmStr.length());
-    webServer.send(200, "text/plain", htmStr);
-    delay(1000);
-    ESP.restart();
-  }
-  else
-  {
-    webServer.send(417, "text/plain", "Expectation Failed");
-  }
-}
-
-void handleDb()
-{
-  File dataFile = LittleFS.open("/matdb.gz", "r");
-  if (!dataFile) {
-    webServer.sendHeader("Content-Encoding", "gzip");
-    webServer.send_P(200, "application/json", material_database, sizeof(material_database));
-  }
-  else
-  {
-    webServer.streamFile(dataFile, "application/json");
-    dataFile.close();
-  }
-}
-
-void handleDbUpdate()
-{
-  upMsg = "";
-  if (webServer.uri() != "/updatedb.html") {
-    upMsg = "Error";
-    return;
-  }
-  HTTPUpload &upload = webServer.upload();
-  if (upload.filename != "material_database.json") {
-    upMsg = "Invalid database file<br><br>" + upload.filename;
-    return;
-  }
-  if (upload.status == UPLOAD_FILE_START) {
-    if (LittleFS.exists("/matdb.gz")) {
-      LittleFS.remove("/matdb.gz");
-    }
-    upFile = LittleFS.open("/matdb.gz", "w");
-  } else if (upload.status == UPLOAD_FILE_WRITE) {
-    if (upFile) {
-      upFile.write(upload.buf, upload.currentSize);
-    }
-  } else if (upload.status == UPLOAD_FILE_END) {
-    if (upFile) {
-      upFile.close();
-      upMsg = "Database update complete, Rebooting";
-    }
-  }
-}
-
-void handleFwUpdate()
-{
-  upMsg = "";
-  if (webServer.uri() != "/update.html") {
-    upMsg = "Error";
-    return;
-  }
-  HTTPUpload &upload = webServer.upload();
-  if (!upload.filename.endsWith(".bin")) {
-    upMsg = "Invalid update file<br><br>" + upload.filename;
-    return;
-  }
-  if (upload.status == UPLOAD_FILE_START) {
-    if (LittleFS.exists("/update.bin")) {
-      LittleFS.remove("/update.bin");
-    }
-    upFile = LittleFS.open("/update.bin", "w");
-  } else if (upload.status == UPLOAD_FILE_WRITE) {
-    if (upFile) {
-      upFile.write(upload.buf, upload.currentSize);
-    }
-  } else if (upload.status == UPLOAD_FILE_END) {
-    if (upFile) {
-      upFile.close();
-    }
-    updateFw();
-  }
-}
-
-void updateFw()
-{
-  if (LittleFS.exists("/update.bin")) {
-    File updateFile;
-    updateFile = LittleFS.open("/update.bin", "r");
-    if (updateFile) {
-      size_t updateSize = updateFile.size();
-      if (updateSize > 0) {
-        md5.begin();
-        md5.addStream(updateFile, updateSize);
-        md5.calculate();
-        String md5Hash = md5.toString();
-        updateFile.close();
-        updateFile = LittleFS.open("/update.bin", "r");
-        if (updateFile) {
-          uint32_t maxSketchSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
-          if (!Update.begin(maxSketchSpace, U_FLASH)) {
-            updateFile.close();
-            upMsg = "Update failed<br><br>" + errorMsg(Update.getError());
-            return;
-          }
-          int md5BufSize = md5Hash.length() + 1;
-          char md5Buf[md5BufSize];
-          md5Hash.toCharArray(md5Buf, md5BufSize) ;
-          Update.setMD5(md5Buf);
-          long bsent = 0;
-          int cprog = 0;
-          while (updateFile.available()) {
-            uint8_t ibuffer[1];
-            updateFile.read((uint8_t *)ibuffer, 1);
-            Update.write(ibuffer, sizeof(ibuffer));
-            bsent++;
-            int progr = ((double)bsent /  updateSize) * 100;
-            if (progr >= cprog) {
-              cprog = progr + 10;
-            }
-          }
-          updateFile.close();
-          LittleFS.remove("/update.bin");
-          if (Update.end(true))
-          {
-            String uHash = md5Hash.substring(0, 10);
-            String iHash = Update.md5String().substring(0, 10);
-            iHash.toUpperCase();
-            uHash.toUpperCase();
-            upMsg = "Uploaded:&nbsp; " + uHash + "<br>Installed: " + iHash + "<br><br>Update complete, Rebooting";
-          }
-          else
-          {
-            upMsg = "Update failed";
-          }
-        }
-      }
-      else {
-        updateFile.close();
-        LittleFS.remove("/update.bin");
-        upMsg = "Error, file is invalid";
-        return;
-      }
-    }
-  }
-  else
-  {
-    upMsg = "No update file found";
-  }
-}
-
-void handleSpoolData()
-{
-  if (webServer.hasArg("materialColor") && webServer.hasArg("materialType") && webServer.hasArg("materialWeight"))
-  {
-    String materialColor = webServer.arg("materialColor");
-    materialColor.replace("#", "");
-    String filamentId = "1" + webServer.arg("materialType"); // material_database.json
-    String vendorId = "0276"; // 0276 creality
-    String color = "0" + materialColor;
-    String filamentLen = GetMaterialLength(webServer.arg("materialWeight"));
-    String serialNum = String(random(100000, 999999)); // 000001
-    String reserve = "000000";
-    spoolData = "AB124" + vendorId + "A2" + filamentId + color + filamentLen + serialNum + reserve + "00000000";
-    File file = LittleFS.open("/spool.ini", "w");
-    if (file)
-    {
-      file.print(spoolData);
-      file.close();
-    }
-    String htmStr = "OK";
-    webServer.setContentLength(htmStr.length());
-    webServer.send(200, "text/plain", htmStr);
-  }
-  else
-  {
-    webServer.send(417, "text/plain", "Expectation Failed");
-  }
-}
-
-String GetMaterialLength(String materialWeight)
-{
-  if (materialWeight == "1 KG")
-  {
-    return "0330";
-  }
-  else if (materialWeight == "750 G")
-  {
-    return "0247";
-  }
-  else if (materialWeight == "600 G")
-  {
-    return "0198";
-  }
-  else if (materialWeight == "500 G")
-  {
-    return "0165";
-  }
-  else if (materialWeight == "250 G")
-  {
-    return "0082";
-  }
-  return "0330";
-}
-
-String errorMsg(int errnum)
-{
-  if (errnum == UPDATE_ERROR_OK) {
-    return "No Error";
-  } else if (errnum == UPDATE_ERROR_WRITE) {
-    return "Flash Write Failed";
-  } else if (errnum == UPDATE_ERROR_ERASE) {
-    return "Flash Erase Failed";
-  } else if (errnum == UPDATE_ERROR_READ) {
-    return "Flash Read Failed";
-  } else if (errnum == UPDATE_ERROR_SPACE) {
-    return "Not Enough Space";
-  } else if (errnum == UPDATE_ERROR_SIZE) {
-    return "Bad Size Given";
-  } else if (errnum == UPDATE_ERROR_STREAM) {
-    return "Stream Read Timeout";
-  } else if (errnum == UPDATE_ERROR_MD5) {
-    return "MD5 Check Failed";
-  } else if (errnum == UPDATE_ERROR_MAGIC_BYTE) {
-    return "Magic byte is wrong, not 0xE9";
-  } else {
-    return "UNKNOWN";
-  }
-}
-
-void loadConfig()
-{
-  if (LittleFS.exists("/config.ini"))
-  {
-    File file = LittleFS.open("/config.ini", "r");
-    if (file)
-    {
-      String iniData;
-      while (file.available())
-      {
-        char chnk = file.read();
-        iniData += chnk;
-      }
-      file.close();
-      if (instr(iniData, "AP_SSID="))
-      {
-        AP_SSID = split(iniData, "AP_SSID=", "\r\n");
-        AP_SSID.trim();
-      }
-
-      if (instr(iniData, "AP_PASS="))
-      {
-        AP_PASS = split(iniData, "AP_PASS=", "\r\n");
-        AP_PASS.trim();
-      }
-
-      if (instr(iniData, "WIFI_SSID="))
-      {
-        WIFI_SSID = split(iniData, "WIFI_SSID=", "\r\n");
-        WIFI_SSID.trim();
-      }
-
-      if (instr(iniData, "WIFI_PASS="))
-      {
-        WIFI_PASS = split(iniData, "WIFI_PASS=", "\r\n");
-        WIFI_PASS.trim();
-      }
-
-      if (instr(iniData, "WIFI_HOST="))
-      {
-        WIFI_HOSTNAME = split(iniData, "WIFI_HOST=", "\r\n");
-        WIFI_HOSTNAME.trim();
-      }
-
-      if (instr(iniData, "PRINTER_HOST="))
-      {
-        PRINTER_HOSTNAME = split(iniData, "PRINTER_HOST=", "\r\n");
-        PRINTER_HOSTNAME.trim();
-      }
-      
-    }
-  }
-  else
-  {
-    File file = LittleFS.open("/config.ini", "w");
-    if (file)
-    {
-      file.print("\r\nAP_SSID=" + AP_SSID + "\r\nAP_PASS=" + AP_PASS + "\r\nWIFI_SSID=" + WIFI_SSID + "\r\nWIFI_PASS=" + WIFI_PASS + "\r\nWIFI_HOST=" + WIFI_HOSTNAME + "\r\nPRINTER_HOST=" + PRINTER_HOSTNAME + "\r\n");
-      file.close();
-    }
-  }
-
-  if (LittleFS.exists("/spool.ini"))
-  {
-    File file = LittleFS.open("/spool.ini", "r");
-    if (file)
-    {
-      String iniData;
-      while (file.available())
-      {
-        char chnk = file.read();
-        iniData += chnk;
-      }
-      file.close();
-      spoolData = iniData;
-    }
-  }
-  else
-  {
-    File file = LittleFS.open("/spool.ini", "w");
-    if (file)
-    {
-      file.print(spoolData);
-      file.close();
-    }
-  }
-}
-
-String split(String str, String from, String to)
-{
-  String tmpstr = str;
-  tmpstr.toLowerCase();
-  from.toLowerCase();
-  to.toLowerCase();
-  int pos1 = tmpstr.indexOf(from);
-  int pos2 = tmpstr.indexOf(to, pos1 + from.length());
-  String retval = str.substring(pos1 + from.length(), pos2);
-  return retval;
-}
-
-bool instr(String str, String search)
-{
-  int result = str.indexOf(search);
-  if (result == -1)
-  {
+bool decryptLegacyProfile(const uint8_t in[48], uint8_t out[48]) {
+  mbedtls_aes_context ctx;
+  mbedtls_aes_init(&ctx);
+  if (mbedtls_aes_setkey_dec(&ctx, kLegacyDataKey, 128) != 0) {
+    mbedtls_aes_free(&ctx);
     return false;
   }
+
+  for (uint8_t i = 0; i < 3; i++) {
+    if (mbedtls_aes_crypt_ecb(&ctx, MBEDTLS_AES_DECRYPT, in + (i * 16), out + (i * 16)) != 0) {
+      mbedtls_aes_free(&ctx);
+      return false;
+    }
+  }
+
+  mbedtls_aes_free(&ctx);
   return true;
+}
+
+bool extractProfileCodes(const uint8_t payload[48], String &typeCode, String &colorHex) {
+  if (memcmp(payload, "AB124", 5) != 0) return false;
+
+  typeCode = "";
+  colorHex = "";
+  for (uint8_t i = 11; i < 17; i++) typeCode += (char)payload[i];
+  for (uint8_t i = 17; i < 24; i++) colorHex += (char)payload[i];
+  return true;
+}
+
+String buildSpoolData() {
+  String header = "AB124";
+  String vendorId = "0276";
+  String profile = "A2";
+  String filamentId = "1" + String(kTypes[selectedType].code);
+  String color = "0" + String(kColors[selectedColor].hex);
+  String filamentLen = "0330";
+  String serialNum = "123456";
+  String reserve = "000000";
+  String tail = "00000000";
+  return header + vendorId + profile + filamentId + color + filamentLen + serialNum + reserve + tail;
+}
+
+bool readCardData(String &spoolDataOut) {
+  selectRfidBus();
+  if (!authenticateBlock(4)) {
+    spoolDataOut = "!AUTH";
+    return false;
+  }
+
+  spoolDataOut = "";
+  byte buffer[18];
+
+  for (byte block = 4; block <= 6; block++) {
+    byte size = sizeof(buffer);
+    MFRC522::StatusCode status = (MFRC522::StatusCode)mfrc522.MIFARE_Read(block, buffer, &size);
+    if (status != MFRC522::STATUS_OK) {
+      spoolDataOut = "!READ" + String(block);
+      return false;
+    }
+    for (byte i = 0; i < 16; i++) spoolDataOut += (char)buffer[i];
+  }
+
+  mfrc522.PICC_HaltA();
+  mfrc522.PCD_StopCrypto1();
+  return true;
+}
+
+bool writeCurrentSelectionToCard() {
+  selectRfidBus();
+  if (!authenticateBlock(4)) return false;
+
+  String spoolData = buildSpoolData();
+  byte blockData[17];
+  byte encData[16];
+  byte blockId = 4;
+
+  // Keep ESP compatibility: write encrypted blocks with AES(keytype=1).
+  for (int i = 0; i < 48; i += 16) {
+    memset(blockData, 0, sizeof(blockData));
+    spoolData.substring(i, i + 16).getBytes(blockData, 17);
+    aes.encrypt(1, blockData, encData);
+    MFRC522::StatusCode status = (MFRC522::StatusCode)mfrc522.MIFARE_Write(blockId, encData, 16);
+    if (status != MFRC522::STATUS_OK) return false;
+    blockId++;
+  }
+
+  mfrc522.PICC_HaltA();
+  mfrc522.PCD_StopCrypto1();
+  return true;
+}
+
+String typeNameFromCode(const String &code6) {
+  if (code6.length() != 6) return "UNKNOWN";
+  String code5 = code6.substring(1, 6);
+  for (uint8_t i = 0; i < kTypeCount; i++) {
+    if (code5 == kTypes[i].code) return kTypes[i].name;
+  }
+  return "GENERIC";
+}
+
+int8_t typeIndexFromCode(const String &code6) {
+  if (code6.length() != 6) return -1;
+  String code5 = code6.substring(1, 6);
+  for (uint8_t i = 0; i < kTypeCount; i++) {
+    if (code5 == kTypes[i].code) return (int8_t)i;
+  }
+  return -1;
+}
+
+String colorNameFromHex(const String &hex7) {
+  if (hex7.length() < 7) return "UNKNOWN";
+  String hex = hex7.substring(1, 7);
+  hex.toUpperCase();
+  for (uint8_t i = 0; i < kColorCount; i++) {
+    String c = kColors[i].hex;
+    c.toUpperCase();
+    if (hex == c) return kColors[i].name;
+  }
+  return "CUSTOM";
+}
+
+int8_t colorIndexFromHex(const String &hex7) {
+  if (hex7.length() < 7) return -1;
+  String hex = hex7.substring(1, 7);
+  hex.toUpperCase();
+  for (uint8_t i = 0; i < kColorCount; i++) {
+    String c = kColors[i].hex;
+    c.toUpperCase();
+    if (hex == c) return (int8_t)i;
+  }
+  return -1;
+}
+
+void applyTagToUi(const String &typeCode, const String &colorHex) {
+  int8_t typeIdx = typeIndexFromCode(typeCode);
+  int8_t colorIdx = colorIndexFromHex(colorHex);
+
+  // Store tag data in separate vars — does NOT affect selectedType/selectedColor.
+  if (typeIdx >= 0) {
+    tagTypeText = kTypes[typeIdx].name;
+  } else {
+    tagTypeText = "T" + typeCode.substring(1, 6);
+  }
+
+  if (colorIdx >= 0) {
+    tagColorText = kColors[colorIdx].name;
+    tagRingColor = kColors[colorIdx].rgb565;
+  } else {
+    tagColorText = "#" + colorHex.substring(1, 7);
+    tagRingColor = COLOR_WHITE;
+  }
+}
+
+String getUidHex() {
+  String uid;
+  for (byte i = 0; i < mfrc522.uid.size; i++) {
+    if (mfrc522.uid.uidByte[i] < 0x10) uid += "0";
+    uid += String(mfrc522.uid.uidByte[i], HEX);
+  }
+  uid.toUpperCase();
+  return uid;
+}
+
+// Called when no tag is nearby: short press cycles the active selection.
+void onShortPressNoTag() {
+  if (activeField == FIELD_TYPE) {
+    selectedType = (selectedType + 1) % kTypeCount;
+    uiTypeText = kTypes[selectedType].name;
+  } else {
+    selectedColor = (selectedColor + 1) % kColorCount;
+    uiColorText = kColors[selectedColor].name;
+    uiRingColor = kColors[selectedColor].rgb565;
+  }
+  updateSelectHint();
+}
+
+// Called when no tag is nearby: long press toggles the active field.
+void onLongPressNoTag() {
+  activeField = (activeField == FIELD_TYPE) ? FIELD_COLOR : FIELD_TYPE;
+  updateSelectHint();
+}
+
+// Wake the halted card with WUPA and write the current selection.
+void writeToTagNow() {
+  selectRfidBus();
+  mfrc522.PCD_StopCrypto1();
+  byte atqa[2];
+  byte atqaSize = sizeof(atqa);
+  MFRC522::StatusCode ws = mfrc522.PICC_WakeupA(atqa, &atqaSize);
+  selectDisplayBus();
+  drawTagFocusRing();
+  clearCenteredTextLine("hold tag for writing", UI_STATUS_Y, 1, 2, 1);
+  if (ws != MFRC522::STATUS_OK && ws != MFRC522::STATUS_COLLISION) {
+    lastTagDetectMs = 0;
+    drawCenteredText("Tag removed", UI_STATUS_Y, 1, COLOR_MUTED);
+    beep(TONE_ERROR);
+    return;
+  }
+  selectRfidBus();
+  if (!mfrc522.PICC_ReadCardSerial()) {
+    lastTagDetectMs = 0;
+    selectDisplayBus();
+    drawCenteredText("Tag removed", UI_STATUS_Y, 1, COLOR_MUTED);
+    beep(TONE_ERROR);
+    return;
+  }
+  createDerivedKeyFromUid();
+  if (writeCurrentSelectionToCard()) {
+    // Show updated profile values after a successful write.
+    tagTypeText = uiTypeText;
+    tagColorText = uiColorText;
+    tagRingColor = kColors[selectedColor].rgb565;
+
+    selectDisplayBus();
+    tft->fillScreen(COLOR_BLACK);
+    drawTagFocusRing();
+    uint8_t textSize = 3;
+    if (tagTypeText.length() <= 4) textSize = 4;
+    drawFullyCenteredText(tagTypeText, textSize, COLOR_WHITE);
+    clearCenteredTextLine("Written!", UI_STATUS_Y, 1, 2, 1);
+    drawCenteredText("Written!", UI_STATUS_Y, 1, COLOR_WHITE);
+    beep(TONE_OK);
+  } else {
+    selectDisplayBus();
+    drawCenteredText("Write failed", UI_STATUS_Y, 1, COLOR_MUTED);
+    beep(TONE_ERROR);
+  }
+}
+
+void handleButton() {
+  const unsigned long now = millis();
+  bool down = (digitalRead(BTN_PIN) == LOW);
+
+  // Immediate long-press handling while the button is still held.
+  if (down && btnWasDown && !tagNearby && !btnLongHandled && (now - btnDownMs) >= LONG_PRESS_MS) {
+    onLongPressNoTag();
+    btnLongHandled = true;
+    consumeButtonRelease = true;
+    return;
+  }
+
+  if (down != btnWasDown && (now - lastBtnEdgeMs) >= BTN_DEBOUNCE_MS) {
+    lastBtnEdgeMs = now;
+
+    if (down) {
+      btnDownMs = now;
+      btnWasDown = true;
+      btnLongHandled = false;
+    } else {
+      btnWasDown = false;
+      if (consumeButtonRelease) {
+        consumeButtonRelease = false;
+        btnLongHandled = false;
+        return;
+      }
+      // Writing is automatic (tag presence timer); button only changes settings.
+      if (!tagNearby) {
+        unsigned long heldMs = now - btnDownMs;
+        if (!btnLongHandled && heldMs >= SHORT_PRESS_MIN_MS) onShortPressNoTag();
+      }
+      btnLongHandled = false;
+    }
+  }
+}
+
+void clearTagPresence() {
+  tagNearby = false;
+  tagWriteDone = false;
+  tagProfileReady = false;
+  lastTagDetectMs = 0;
+  tagNearbySinceMs = 0;
+  lastUidSeen = "";
+  resetCountdownUi();
+  updateSelectHint();
+  markUiDirty();
+}
+
+void refreshTagPresence() {
+  if (!tagNearby || !rfidOnline) return;
+
+  const unsigned long now = millis();
+  if (now - lastTagPresenceCheckMs < TAG_PRESENCE_CHECK_MS) return;
+  lastTagPresenceCheckMs = now;
+
+  selectRfidBus();
+  mfrc522.PCD_StopCrypto1();
+
+  byte atqa[2];
+  byte atqaSize = sizeof(atqa);
+  MFRC522::StatusCode ws = mfrc522.PICC_WakeupA(atqa, &atqaSize);
+  if (ws != MFRC522::STATUS_OK && ws != MFRC522::STATUS_COLLISION) {
+    clearTagPresence();
+    return;
+  }
+
+  if (!mfrc522.PICC_ReadCardSerial()) {
+    clearTagPresence();
+    return;
+  }
+
+  String uid = getUidHex();
+  if (uid == lastUidSeen || lastUidSeen.length() == 0) {
+    lastTagDetectMs = now;
+  } else {
+    // Different tag entered field; let pollCard process it as a new card.
+    lastTagDetectMs = now;
+    lastUidSeen = uid;
+    lastUidSeenMs = 0;
+  }
+}
+
+void pollCard() {
+  const unsigned long now = millis();
+
+  if (!rfidOnline && (now - lastRfidInitMs) >= RFID_REINIT_MS) {
+    lastRfidInitMs = now;
+    initRfid();
+  }
+  if (!rfidOnline) return;
+
+  if (now - lastTagPollMs < TAG_POLL_MS) return;
+  lastTagPollMs = now;
+
+  selectRfidBus();
+
+  if (!mfrc522.PICC_IsNewCardPresent()) return;
+  if (!mfrc522.PICC_ReadCardSerial()) {
+    updateStatus("Tag seen, UID fail");
+    beep(TONE_ERROR);
+    return;
+  }
+
+  MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
+  if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI &&
+      piccType != MFRC522::PICC_TYPE_MIFARE_1K &&
+      piccType != MFRC522::PICC_TYPE_MIFARE_4K) {
+    updateStatus("Type not classic");
+    beep(TONE_ERROR);
+    mfrc522.PICC_HaltA();
+    mfrc522.PCD_StopCrypto1();
+    return;
+  }
+
+  String uid = getUidHex();
+
+  // Every time we see this card, extend the "nearby" window.
+  lastTagDetectMs = now;
+
+  // Skip re-reading profile data during cooldown.
+  if (uid == lastUidSeen && (now - lastUidSeenMs) < REPEAT_UID_COOLDOWN_MS) {
+    mfrc522.PICC_HaltA();
+    mfrc522.PCD_StopCrypto1();
+    return;
+  }
+  lastUidSeen = uid;
+  lastUidSeenMs = now;
+  tagProfileReady = false;
+  tagNearbySinceMs = 0;
+  resetCountdownUi();
+
+  createDerivedKeyFromUid();
+  beep(TONE_DETECT);
+
+  uint8_t raw[48];
+  String readErr;
+  if (readCardRaw(raw, readErr)) {
+    String typeCode;
+    String colorHex;
+    bool ok = extractProfileCodes(raw, typeCode, colorHex);
+
+    if (!ok) {
+      uint8_t plain[48];
+      if (decryptLegacyProfile(raw, plain)) {
+        ok = extractProfileCodes(plain, typeCode, colorHex);
+      }
+    }
+
+    if (ok) {
+      applyTagToUi(typeCode, colorHex);
+      tagProfileReady = true;
+      tagNearby = true;
+      tagWriteDone = false;
+      tagNearbySinceMs = now;
+      resetCountdownUi();
+      markUiDirty();
+      beep(TONE_OK);
+    } else {
+      tagProfileReady = false;
+      tagNearbySinceMs = 0;
+      updateStatus("Profile decode fail");
+      beep(TONE_ERROR);
+    }
+  } else {
+    tagProfileReady = false;
+    tagNearbySinceMs = 0;
+    if (readErr == "!AUTH") updateStatus("Auth failed");
+    else if (readErr.startsWith("!READ")) updateStatus("Read block fail");
+    else updateStatus("Tag seen, read fail");
+    beep(TONE_ERROR);
+  }
+}
+
+void setup() {
+  pinMode(BTN_PIN, INPUT_PULLUP);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  pinMode(RFID_SS_PIN, OUTPUT);
+  pinMode(RFID_RST_PIN, OUTPUT);
+  pinMode(TFT_CS_PIN, OUTPUT);
+  digitalWrite(RFID_SS_PIN, HIGH);
+  digitalWrite(RFID_RST_PIN, HIGH);
+  digitalWrite(TFT_CS_PIN, HIGH);
+
+  SPI.begin(RFID_SCK_PIN, RFID_MISO_PIN, RFID_MOSI_PIN, RFID_SS_PIN);
+
+  selectDisplayBus();
+  tft->begin();
+  tft->setRotation(0);
+  tft->fillScreen(COLOR_BLACK);
+  drawCenteredText("ESP MODE", 110, 2, COLOR_WHITE);
+  delay(70);
+
+  uiTypeText = kTypes[selectedType].name;
+  uiColorText = kColors[selectedColor].name;
+  uiRingColor = kColors[selectedColor].rgb565;
+
+  updateStatus("Booting...");
+  renderUiIfNeeded();
+
+  lastRfidInitMs = millis();
+  initRfid();
+
+  beep(TONE_BOOT);
+  if (rfidOnline) updateSelectHint();
+}
+
+void loop() {
+  const unsigned long now = millis();
+
+  refreshTagPresence();
+
+  // Keep tagNearby in sync with the last-seen timestamp.
+  bool newNearby = (lastTagDetectMs > 0) && ((now - lastTagDetectMs) < TAG_NEARBY_TIMEOUT_MS);
+  if (newNearby != tagNearby) {
+    tagNearby = newNearby;
+    if (!tagNearby) {
+      tagWriteDone = false;
+      tagProfileReady = false;
+      tagNearbySinceMs = 0;
+      resetCountdownUi();
+    }
+    markUiDirty();
+  }
+
+  handleButton();
+  pollCard();
+
+  // Use fresh time after RFID polling to avoid underflow when pollCard()
+  // updates tagNearbySinceMs later than the loop's initial timestamp.
+  const unsigned long nowAfterPoll = millis();
+
+  // Auto-write: after TAG_AUTO_WRITE_DELAY_MS of presence, fill arc for
+  // TAG_AUTO_WRITE_DURATION_MS, then write settings to the card.
+  if (tagNearby && tagProfileReady && !tagWriteDone) {
+    if (tagNearbySinceMs == 0) tagNearbySinceMs = nowAfterPoll;
+    unsigned long elapsed = nowAfterPoll - tagNearbySinceMs;
+    const unsigned long writeAt = TAG_AUTO_WRITE_DELAY_MS + TAG_AUTO_WRITE_DURATION_MS;
+
+    if (elapsed >= writeAt) {
+      writeToTagNow();
+      tagWriteDone = true;
+    } else if (elapsed >= TAG_AUTO_WRITE_DELAY_MS) {
+      // Arc phase: draw directly to avoid flicker from renderUiIfNeeded.
+      if (uiDirty) {
+        drawCountdownBaseUi();
+        uiDirty = false;
+      }
+      static unsigned long lastArcMs = 0;
+      if (nowAfterPoll - lastArcMs >= 80) {
+        lastArcMs = nowAfterPoll;
+        float p = (float)(elapsed - TAG_AUTO_WRITE_DELAY_MS) / (float)TAG_AUTO_WRITE_DURATION_MS;
+        drawTagFocusProgress(p);
+      }
+      return;  // skip renderUiIfNeeded during arc phase
+    }
+  }
+
+  renderUiIfNeeded();
 }
