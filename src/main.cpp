@@ -73,6 +73,12 @@ struct ColorOption {
   uint16_t rgb565;
 };
 
+struct WeightOption {
+  const char *name;
+  const char *code;
+  uint16_t grams;
+};
+
 enum ActiveField {
   FIELD_TYPE = 0,
   FIELD_COLOR = 1
@@ -113,7 +119,6 @@ const PlasticOption kTypeDb[] = {
 // This does not affect selectable on-device options.
 // Codes are matched by either full raw code or last 5 chars (e.g. T16001 -> 16001).
 const TypeReadAlias kTypeReadMap[] = {
-
   // Generic materials
   {"00001", "Generic", "PLA", "Generic PLA"},
   {"00002", "Generic", "PLA", "Generic PLA-Silk"},
@@ -208,6 +213,14 @@ const ColorOption kColors[] = {
   {"Gold",   "FFDB64", 0xFECC},
   {"Silver", "C0C0C0", 0xC618},
   {"Copper", "F08216", 0xEC03},
+};
+
+const WeightOption kWeightOptions[] = {
+  {"1kg", "0330", 1000},
+  {"750g", "0247", 750},
+  {"600g", "0198", 600},
+  {"500g", "0165", 500},
+  {"250g", "0082", 250},
 };
 
 const uint8_t kTypeDbCount = sizeof(kTypeDb) / sizeof(kTypeDb[0]);
@@ -752,8 +765,8 @@ String buildSpoolData() {
   String vendorId = "0276";
   String profile = "A2";
   String filamentId = "1" + String(getSelectableTypeOption(selectedType).code);
-  String color = "0" + String(kColors[selectedColor].hex);
-  String filamentLen = "0330";
+  String color = "#" + String(kColors[selectedColor].hex);
+  String filamentLen = String(kWeightOptions[0].code);
   String serialNum = "123456";
   String reserve = "000000";
   String tail = "00000000";
