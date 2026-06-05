@@ -60,6 +60,13 @@ struct PlasticOption {
   const char *code;
 };
 
+struct TypeReadAlias {
+  const char *code;
+  const char *brand;
+  const char *materialType;
+  const char *name;
+};
+
 struct ColorOption {
   const char *name;
   const char *hex;
@@ -102,6 +109,84 @@ const PlasticOption kTypeDb[] = {
   {"PC", "00021"}
 };
 
+// Additional mappings used only while reading existing tags.
+// This does not affect selectable on-device options.
+// Codes are matched by either full raw code or last 5 chars (e.g. T16001 -> 16001).
+const TypeReadAlias kTypeReadMap[] = {
+
+  // Generic materials
+  {"00001", "Generic", "PLA", "Generic PLA"},
+  {"00002", "Generic", "PLA", "Generic PLA-Silk"},
+  {"00003", "Generic", "PETG", "Generic PETG"},
+  {"00004", "Generic", "ABS", "Generic ABS"},
+  {"00005", "Generic", "TPU", "Generic TPU"},
+  {"00006", "Generic", "PLA-CF", "Generic PLA-CF"},
+  {"00007", "Generic", "ASA", "Generic ASA"},
+  {"00008", "Generic", "PA", "Generic PA"},
+  {"00009", "Generic", "PA-CF", "Generic PA-CF"},
+  {"00010", "Generic", "BVOH", "Generic BVOH"},
+  {"00011", "Generic", "PVA", "Generic PVA"},
+  {"00012", "Generic", "HIPS", "Generic HIPS"},
+  {"00013", "Generic", "PET-CF", "Generic PET-CF"},
+  {"00014", "Generic", "PETG-CF", "Generic PETG-CF"},
+  {"00015", "Generic", "PA6-CF", "Generic PA6-CF"},
+  {"00016", "Generic", "PAHT-CF", "Generic PAHT-CF"},
+  {"00017", "Generic", "PPS", "Generic PPS"},
+  {"00018", "Generic", "PPS-CF", "Generic PPS-CF"},
+  {"00019", "Generic", "PP", "Generic PP"},
+  {"00020", "Generic", "PET", "Generic PET"},
+  {"00021", "Generic", "PC", "Generic PC"},
+  {"00022", "Generic", "PA-CF", "Generic PA612-CF"},
+  {"00023", "Generic", "PA", "Generic Support for PA"},
+  {"00024", "Generic", "PLA", "Generic Support for PLA"},
+  {"00025", "Generic", "PA-CF", "Generic PA12-CF"},
+  {"00026", "Generic", "TPU", "Generic TPU 64D"},
+  {"00027", "Generic", "PETG-GF", "Generic PETG-GF"},
+  {"00031", "Generic", "PP-CF", "Generic PP-CF"},
+  {"00032", "Generic", "PCTG", "Generic PCTG"},
+  {"00033", "Generic", "ASA-CF", "Generic ASA-CF"},
+  {"00034", "Generic", "PA-GF", "Generic PA6-GF"},
+
+  // eSUN official materials
+  {"00035", "eSUN", "PLA", "PLA-LW"},
+  {"E1001", "eSUN", "PLA", "PLA+"},
+
+  // Creality official materials
+  {"01001", "Creality", "PLA", "Hyper PLA"},
+  {"01002", "Creality", "PLA", "Hyper L-W PLA"},
+  {"01004", "Creality", "PLA", "Hyper Stardust"},
+  {"02001", "Creality", "PLA-CF", "Hyper PLA-CF"},
+  {"06002", "Creality", "PETG", "Hyper PETG"},
+  {"03001", "Creality", "ABS", "Hyper ABS"},
+  {"09002", "Creality", "PLA", "ENDER FAST PLA"},
+  {"04001", "Creality", "PLA", "CR-PLA"},
+  {"05001", "Creality", "PLA", "CR-Silk"},
+  {"06001", "Creality", "PETG", "CR-PETG"},
+  {"06003", "Creality", "PETG-CF", "Hyper PETG-CF"},
+  {"07001", "Creality", "ABS", "CR-ABS"},
+  {"08001", "Creality", "PLA", "Ender-PLA"},
+  {"09001", "Creality", "PLA", "EN-PLA+"},
+  {"10001", "Creality", "TPU", "HP-TPU"},
+  {"11001", "Creality", "PA", "CR-Nylon"},
+  {"12002", "Creality", "PA-CF", "Hyper PPA-CF"},
+  {"12003", "Creality", "PA-CF", "Hyper PAHT-CF"},
+  {"12004", "Creality", "PA612-CF", "Hyper PA612-CF"},
+  {"12005", "Creality", "PA6-CF", "Hyper PA6-CF"},
+  {"13001", "Creality", "PLA-CF", "CR-PLA Carbon"},
+  {"14001", "Creality", "PLA", "CR-PLA Matte"},
+  {"15001", "Creality", "PLA", "CR-PLA Fluo"},
+  {"16001", "Creality", "TPU", "CR-TPU"},
+  {"17001", "Creality", "PLA", "CR-Wood"},
+  {"18001", "Creality", "PLA", "HP Ultra PLA"},
+  {"19001", "Creality", "ASA", "HP-ASA"},
+  {"29001", "Creality", "PLA", "Hyper Marble"},
+
+  // Polymaker official materials
+  {"P1001", "Polymaker", "PLA", "Panchroma PLA Satin"},
+  {"P1002", "Polymaker", "PLA", "PolySonic PLA Pro"},
+  {"P1003", "Polymaker", "PLA", "Panchroma PLA Matte"}
+};
+
 // Subset available for on-device selection.
 const uint8_t kSelectableTypeDbIdx[] = {0, 1, 2, 3, 4, 6};
 
@@ -117,12 +202,18 @@ const ColorOption kColors[] = {
   {"Orange", "F38E24", 0xFC64},
   {"Gray",   "9C9E9C", 0x9CF3},
   {"Purple", "B700F3", 0xB01E},
-  {"Cyan",   "00FEBE", 0x07F7}
+  {"Cyan",   "00FEBE", 0x07F7},
+
+  // gold, silver, copper - not actual brand colors but good approximations
+  {"Gold",   "F9A602", 0xF9A6},
+  {"Silver", "C0C0C0", 0xC618},
+  {"Copper", "B87333", 0xB54D},
 };
 
 const uint8_t kTypeDbCount = sizeof(kTypeDb) / sizeof(kTypeDb[0]);
 const uint8_t kTypeCount = sizeof(kSelectableTypeDbIdx) / sizeof(kSelectableTypeDbIdx[0]);
 const uint8_t kColorCount = sizeof(kColors) / sizeof(kColors[0]);
+const uint8_t kTypeReadMapCount = sizeof(kTypeReadMap) / sizeof(kTypeReadMap[0]);
 
 const PlasticOption &getSelectableTypeOption(uint8_t selectableIdx) {
   if (selectableIdx >= kTypeCount) selectableIdx = 0;
@@ -194,6 +285,8 @@ bool tagNearby = false;
 bool tagWriteDone = false;
 bool tagProfileReady = false;
 String tagTypeText = "";
+String tagBrandText = "";
+String tagWeightText = "";
 String tagColorText = "";
 uint16_t tagRingColor = COLOR_WHITE;
 unsigned long lastBeepMs = 0;
@@ -353,9 +446,13 @@ void drawTagFocusUi() {
   tft->fillScreen(COLOR_BLACK);
   drawTagFocusRing();
 
+  if (tagBrandText.length() > 0) drawCenteredText(tagBrandText, UI_GENERIC_Y, 1, COLOR_MUTED);
+
   uint8_t textSize = 3;
   if (tagTypeText.length() <= 4) textSize = 4;
   drawFullyCenteredText(tagTypeText, textSize, COLOR_WHITE);
+
+  if (tagWeightText.length() > 0) drawCenteredText(tagWeightText, UI_WEIGHT_Y, 1, COLOR_MUTED);
 
   String focusStatus = statusLine;
   if (focusStatus.length() == 0) focusStatus = "hold tag for writing";
@@ -713,17 +810,47 @@ bool writeCurrentSelectionToCard() {
 }
 
 String typeNameFromCode(const String &code6) {
-  if (code6.length() != 6) return "UNKNOWN";
-  String code5 = code6.substring(1, 6);
+  if (code6.length() < 5) return "";
+  String upperCode = code6;
+  upperCode.toUpperCase();
+  String code5 = (upperCode.length() >= 6) ? upperCode.substring(upperCode.length() - 5) : upperCode;
+
   for (uint8_t i = 0; i < kTypeDbCount; i++) {
     if (code5 == kTypeDb[i].code) return kTypeDb[i].name;
   }
-  return "GENERIC";
+
+  for (uint8_t i = 0; i < kTypeReadMapCount; i++) {
+    if (upperCode == kTypeReadMap[i].code || code5 == kTypeReadMap[i].code) {
+      return kTypeReadMap[i].name;
+    }
+  }
+
+  return "";
+}
+
+String brandNameFromCode(const String &code6) {
+  if (code6.length() < 5) return "";
+  String upperCode = code6;
+  upperCode.toUpperCase();
+  String code5 = (upperCode.length() >= 6) ? upperCode.substring(upperCode.length() - 5) : upperCode;
+
+  for (uint8_t i = 0; i < kTypeReadMapCount; i++) {
+    if (upperCode == kTypeReadMap[i].code || code5 == kTypeReadMap[i].code) {
+      return kTypeReadMap[i].brand;
+    }
+  }
+
+  for (uint8_t i = 0; i < kTypeDbCount; i++) {
+    if (code5 == kTypeDb[i].code) return "Generic";
+  }
+  return "";
 }
 
 int8_t typeIndexFromCode(const String &code6) {
-  if (code6.length() != 6) return -1;
-  String code5 = code6.substring(1, 6);
+  if (code6.length() < 5) return -1;
+  String upperCode = code6;
+  upperCode.toUpperCase();
+  String code5 = (upperCode.length() >= 6) ? upperCode.substring(upperCode.length() - 5) : upperCode;
   for (uint8_t i = 0; i < kTypeDbCount; i++) {
     if (code5 == kTypeDb[i].code) return (int8_t)i;
   }
@@ -757,12 +884,17 @@ int8_t colorIndexFromHex(const String &hex7) {
 void applyTagToUi(const String &typeCode, const String &colorHex) {
   int8_t typeIdx = typeIndexFromCode(typeCode);
   int8_t colorIdx = colorIndexFromHex(colorHex);
+  String resolvedTypeName = typeNameFromCode(typeCode);
+  tagBrandText = brandNameFromCode(typeCode);
+  tagWeightText = "1 kg";
 
   // Store tag data in separate vars — does NOT affect selectedType/selectedColor.
-  if (typeIdx >= 0) {
+  if (resolvedTypeName.length() > 0) {
+    tagTypeText = resolvedTypeName;
+  } else if (typeIdx >= 0) {
     tagTypeText = kTypeDb[typeIdx].name;
   } else {
-    tagTypeText = "T" + typeCode.substring(1, 6);
+    tagTypeText = typeCode;
   }
 
   if (colorIdx >= 0) {
@@ -837,7 +969,9 @@ void writeToTagNow() {
   createDerivedKeyFromUid();
   if (writeCurrentSelectionToCard()) {
     // Show updated profile values after a successful write.
+    tagBrandText = "Generic";
     tagTypeText = uiTypeText;
+    tagWeightText = "1 kg";
     tagColorText = uiColorText;
     tagRingColor = kColors[selectedColor].rgb565;
 
@@ -1012,13 +1146,16 @@ void pollCard() {
       tagWriteDone = false;
       tagNearbySinceMs = now;
       resetCountdownUi();
-      updateStatus("Tag detected");
+      // updateStatus("Tag detected");
+      updateStatus("");
       markUiDirty();
       beep(TONE_OK);
     } else {
       // Tag is valid and readable, but has no recognized CFS payload yet.
       // Treat it as blank and start the write timer flow.
+      tagBrandText = "";
       tagTypeText = "BLANK";
+      tagWeightText = "";
       tagColorText = "";
       // use black ring for blank tags to make the colorless UI more distinct from valid tags with black color.
       tagRingColor = kColors[2].rgb565;
