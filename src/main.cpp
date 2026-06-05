@@ -78,29 +78,32 @@ enum MessageTone {
   TONE_DETECT
 };
 
-const PlasticOption kTypes[] = {
-  {"PLA",  "00001"},
+const PlasticOption kTypeDb[] = {
+  {"PLA", "00001"},
   {"PLA-Silk", "00002"},
   {"PETG", "00003"},
-  {"ABS",  "00004"},
-  {"TPU",  "00005"},
-  // {"PLA-CF",   "00006"},
-  {"ASA",  "00007"},
-  // {"PA",       "00008"},
-  // {"PA-CF",    "00009"},
-  // {"BVOH",     "00010"},
-  // {"PVA",      "00011"},
-  // {"HIPS",     "00012"},
-  // {"PET-CF",   "00013"},
-  // {"PETG-CF",  "00014"},
-  // {"PA6-CF",   "00015"},
-  // {"PAHT-CF",  "00016"},
-  // {"PPS",      "00017"},
-  // {"PPS-CF",   "00018"},
-  // {"PP",       "00019"},
-  // {"PET",      "00020"},
-  // {"PC",       "00021"}
+  {"ABS", "00004"},
+  {"TPU", "00005"},
+  {"PLA-CF", "00006"},
+  {"ASA", "00007"},
+  {"PA", "00008"},
+  {"PA-CF", "00009"},
+  {"BVOH", "00010"},
+  {"PVA", "00011"},
+  {"HIPS", "00012"},
+  {"PET-CF", "00013"},
+  {"PETG-CF", "00014"},
+  {"PA6-CF", "00015"},
+  {"PAHT-CF", "00016"},
+  {"PPS", "00017"},
+  {"PPS-CF", "00018"},
+  {"PP", "00019"},
+  {"PET", "00020"},
+  {"PC", "00021"}
 };
+
+// Subset available for on-device selection.
+const uint8_t kSelectableTypeDbIdx[] = {0, 1, 2, 3, 4, 6};
 
 // Add new color as: {"Name", "RRGGBB", 0xRGB565}
 // Use https://rgbcolorpicker.com/565 to get correct RGB565
@@ -117,8 +120,40 @@ const ColorOption kColors[] = {
   {"Cyan",   "00FEBE", 0x07F7}
 };
 
-const uint8_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);
+const uint8_t kTypeDbCount = sizeof(kTypeDb) / sizeof(kTypeDb[0]);
+const uint8_t kTypeCount = sizeof(kSelectableTypeDbIdx) / sizeof(kSelectableTypeDbIdx[0]);
 const uint8_t kColorCount = sizeof(kColors) / sizeof(kColors[0]);
+
+const PlasticOption &getSelectableTypeOption(uint8_t selectableIdx) {
+  if (selectableIdx >= kTypeCount) selectableIdx = 0;
+  return kTypeDb[kSelectableTypeDbIdx[selectableIdx]];
+}
+
+int8_t hexCharToNibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  return -1;
+}
+
+bool parseTagHexToRgb565(const String &hex7, uint16_t &rgb565Out) {
+  if (hex7.length() < 7) return false;
+
+  int8_t n0 = hexCharToNibble(hex7[1]);
+  int8_t n1 = hexCharToNibble(hex7[2]);
+  int8_t n2 = hexCharToNibble(hex7[3]);
+  int8_t n3 = hexCharToNibble(hex7[4]);
+  int8_t n4 = hexCharToNibble(hex7[5]);
+  int8_t n5 = hexCharToNibble(hex7[6]);
+  if (n0 < 0 || n1 < 0 || n2 < 0 || n3 < 0 || n4 < 0 || n5 < 0) return false;
+
+  uint8_t r = (uint8_t)((n0 << 4) | n1);
+  uint8_t g = (uint8_t)((n2 << 4) | n3);
+  uint8_t b = (uint8_t)((n4 << 4) | n5);
+
+  rgb565Out = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+  return true;
+}
 
 Arduino_DataBus *displayBus = new Arduino_HWSPI(TFT_DC_PIN, TFT_CS_PIN);
 Arduino_GFX *tft = new Arduino_GC9A01(displayBus, TFT_RST_PIN, 0, true);
@@ -322,8 +357,10 @@ void drawTagFocusUi() {
   if (tagTypeText.length() <= 4) textSize = 4;
   drawFullyCenteredText(tagTypeText, textSize, COLOR_WHITE);
 
-  clearCenteredTextLine("hold tag for writing", UI_STATUS_Y, 1, 2, 1);
-  drawCenteredText("hold tag for writing", UI_STATUS_Y, 1, COLOR_MUTED);
+  String focusStatus = statusLine;
+  if (focusStatus.length() == 0) focusStatus = "hold tag for writing";
+  clearCenteredTextLine(focusStatus, UI_STATUS_Y, 1, 2, 1);
+  drawCenteredText(focusStatus, UI_STATUS_Y, 1, COLOR_MUTED);
 }
 
 void resetCountdownUi() {
@@ -617,7 +654,7 @@ String buildSpoolData() {
   String header = "AB124";
   String vendorId = "0276";
   String profile = "A2";
-  String filamentId = "1" + String(kTypes[selectedType].code);
+  String filamentId = "1" + String(getSelectableTypeOption(selectedType).code);
   String color = "0" + String(kColors[selectedColor].hex);
   String filamentLen = "0330";
   String serialNum = "123456";
@@ -678,8 +715,8 @@ bool writeCurrentSelectionToCard() {
 String typeNameFromCode(const String &code6) {
   if (code6.length() != 6) return "UNKNOWN";
   String code5 = code6.substring(1, 6);
-  for (uint8_t i = 0; i < kTypeCount; i++) {
-    if (code5 == kTypes[i].code) return kTypes[i].name;
+  for (uint8_t i = 0; i < kTypeDbCount; i++) {
+    if (code5 == kTypeDb[i].code) return kTypeDb[i].name;
   }
   return "GENERIC";
 }
@@ -687,8 +724,8 @@ String typeNameFromCode(const String &code6) {
 int8_t typeIndexFromCode(const String &code6) {
   if (code6.length() != 6) return -1;
   String code5 = code6.substring(1, 6);
-  for (uint8_t i = 0; i < kTypeCount; i++) {
-    if (code5 == kTypes[i].code) return (int8_t)i;
+  for (uint8_t i = 0; i < kTypeDbCount; i++) {
+    if (code5 == kTypeDb[i].code) return (int8_t)i;
   }
   return -1;
 }
@@ -723,16 +760,23 @@ void applyTagToUi(const String &typeCode, const String &colorHex) {
 
   // Store tag data in separate vars — does NOT affect selectedType/selectedColor.
   if (typeIdx >= 0) {
-    tagTypeText = kTypes[typeIdx].name;
+    tagTypeText = kTypeDb[typeIdx].name;
   } else {
     tagTypeText = "T" + typeCode.substring(1, 6);
   }
 
   if (colorIdx >= 0) {
     tagColorText = kColors[colorIdx].name;
-    tagRingColor = kColors[colorIdx].rgb565;
   } else {
     tagColorText = "#" + colorHex.substring(1, 7);
+  }
+
+  uint16_t rgb565;
+  if (parseTagHexToRgb565(colorHex, rgb565)) {
+    tagRingColor = rgb565;
+  } else if (colorIdx >= 0) {
+    tagRingColor = kColors[colorIdx].rgb565;
+  } else {
     tagRingColor = COLOR_WHITE;
   }
 }
@@ -751,7 +795,7 @@ String getUidHex() {
 void onShortPressNoTag() {
   if (activeField == FIELD_TYPE) {
     selectedType = (selectedType + 1) % kTypeCount;
-    uiTypeText = kTypes[selectedType].name;
+    uiTypeText = getSelectableTypeOption(selectedType).name;
   } else {
     selectedColor = (selectedColor + 1) % kColorCount;
     uiColorText = kColors[selectedColor].name;
@@ -968,13 +1012,24 @@ void pollCard() {
       tagWriteDone = false;
       tagNearbySinceMs = now;
       resetCountdownUi();
+      updateStatus("Tag detected");
       markUiDirty();
       beep(TONE_OK);
     } else {
-      tagProfileReady = false;
-      tagNearbySinceMs = 0;
-      updateStatus("Profile decode fail");
-      beep(TONE_ERROR);
+      // Tag is valid and readable, but has no recognized CFS payload yet.
+      // Treat it as blank and start the write timer flow.
+      tagTypeText = "BLANK";
+      tagColorText = "";
+      // use black ring for blank tags to make the colorless UI more distinct from valid tags with black color.
+      tagRingColor = kColors[2].rgb565;
+      tagProfileReady = true;
+      tagNearby = true;
+      tagWriteDone = false;
+      tagNearbySinceMs = now;
+      resetCountdownUi();
+      updateStatus("Blank tag detected");
+      markUiDirty();
+      beep(TONE_DETECT);
     }
   } else {
     tagProfileReady = false;
@@ -1006,7 +1061,7 @@ void setup() {
   drawCenteredText("ESP MODE", 110, 2, COLOR_WHITE);
   delay(70);
 
-  uiTypeText = kTypes[selectedType].name;
+  uiTypeText = getSelectableTypeOption(selectedType).name;
   uiColorText = kColors[selectedColor].name;
   uiRingColor = kColors[selectedColor].rgb565;
 
