@@ -205,9 +205,9 @@ const ColorOption kColors[] = {
   {"Cyan",   "00FEBE", 0x07F7},
 
   // gold, silver, copper - not actual brand colors but good approximations
-  {"Gold",   "F9A602", 0xF9A6},
+  {"Gold",   "FFDB64", 0xFECC},
   {"Silver", "C0C0C0", 0xC618},
-  {"Copper", "B87333", 0xB54D},
+  {"Copper", "F08216", 0xEC03},
 };
 
 const uint8_t kTypeDbCount = sizeof(kTypeDb) / sizeof(kTypeDb[0]);
