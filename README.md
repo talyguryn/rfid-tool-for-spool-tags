@@ -70,7 +70,7 @@ https://www.printables.com/model/1735024-rfid-readerwriter-tool-for-spool-tags
   - GND <-> GND
 
 - **Button**
-  - GPIO26 <-> one side of button
+  - GPIO33 <-> one side of button
   - GND <-> other side of button
 
 Notes:
