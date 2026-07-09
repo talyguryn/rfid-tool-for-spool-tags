@@ -161,13 +161,19 @@ String typeNameFromCode(const String &code6) {
   upperCode.toUpperCase();
   String code5 = (upperCode.length() >= 6) ? upperCode.substring(upperCode.length() - 5) : upperCode;
 
+  auto trimGenericPrefix = [](const char *name) {
+    String resolved = name;
+    if (resolved.startsWith("Generic ")) return resolved.substring(8);
+    return resolved;
+  };
+
   for (uint8_t i = 0; i < kTypeDbCount; i++) {
     if (code5 == kTypeDb[i].code) return kTypeDb[i].name;
   }
 
   for (uint8_t i = 0; i < kTypeReadMapCount; i++) {
     if (upperCode == kTypeReadMap[i].code || code5 == kTypeReadMap[i].code) {
-      return kTypeReadMap[i].name;
+      return trimGenericPrefix(kTypeReadMap[i].name);
     }
   }
 

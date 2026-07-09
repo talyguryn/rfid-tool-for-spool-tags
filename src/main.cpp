@@ -1294,6 +1294,10 @@ void loop() {
 #include "firmware_ui.h"
 
 void setup() {
+  Serial.begin(115200);
+  delay(120);
+  Serial.println("[BOOT] Serial monitor online");
+
   pinMode(BTN_PIN, INPUT_PULLUP);
   pinMode(BUZZER_PIN, OUTPUT);
 
