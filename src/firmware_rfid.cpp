@@ -208,7 +208,7 @@ static bool isLikelyCrealityPayload(const uint8_t payload[48]) {
     }
   }
 
-  for (uint8_t i = 23; i < 27; i++) {
+  for (uint8_t i = 24; i < 28; i++) {
     if (!(payload[i] >= '0' && payload[i] <= '9')) return false;
   }
 

@@ -1,5 +1,6 @@
 #include "app_constants.h"
 
+// This file defines the constants and lookup tables for the application, including plastic types, colors, and weights. It also provides utility functions to map codes to human-readable names and to convert color codes to RGB565 format.
 const PlasticOption kTypeDb[] = {
   {"PLA", "00001"},
   {"PLA-Silk", "00002"},
@@ -24,6 +25,7 @@ const PlasticOption kTypeDb[] = {
   {"PC", "00021"}
 };
 
+// This is a mapping of type codes to their corresponding brand, material type, and name. It is used to resolve the type information when reading from RFID tags. The `kTypeReadMap` array contains entries for various types of filaments, including generic types and specific brands like Creality, eSUN, and Polymaker. Each entry consists of a code, brand, material type, and a human-readable name.
 const TypeReadAlias kTypeReadMap[] = {
   {"00001", "Generic", "PLA", "Generic PLA"},
   {"00002", "Generic", "PLA", "Generic PLA-Silk"},
@@ -91,6 +93,7 @@ const TypeReadAlias kTypeReadMap[] = {
   {"P1003", "Polymaker", "PLA", "Panchroma PLA Matte"}
 };
 
+// List of selectable types for the user to choose from in the app. This is a subset of kTypeDb, and the index is used to map to the full kTypeDb.
 const uint8_t kSelectableTypeDbIdx[] = {0, 1, 2, 3, 4, 6};
 
 // Add new color as: {"Name", "RRGGBB", 0xRGB565}
@@ -111,6 +114,7 @@ const ColorOption kColors[] = {
   {"Copper", "F08216", 0xEC03}
 };
 
+// List of selectable weights for the user to choose from in the app. Each weight option has a name, a code, and a weight in grams. The code is used to write to RFID tags, and the weight is used for display purposes.
 const WeightOption kWeightOptions[] = {
   {"1kg", "0330", 1000},
   {"750g", "0247", 750},
