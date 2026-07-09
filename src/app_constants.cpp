@@ -93,6 +93,8 @@ const TypeReadAlias kTypeReadMap[] = {
 
 const uint8_t kSelectableTypeDbIdx[] = {0, 1, 2, 3, 4, 6};
 
+// Add new color as: {"Name", "RRGGBB", 0xRGB565}
+// Use https://rgbcolorpicker.com/565 to get correct RGB565
 const ColorOption kColors[] = {
   {"Yellow", "FEFF01", 0xFFE0},
   {"White",  "FFFFFF", 0xFFFF},
