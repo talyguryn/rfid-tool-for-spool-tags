@@ -289,3 +289,4 @@ In practice:
 - Just made my own RFID Tags using "RFID for CFS" on playstore — https://www.reddit.com/r/Creality/comments/1hprp0o/just_made_my_own_rfid_tags_using_rfid_for_cfs_on/
 - Introducing Proxmark3 for CFS - Create Creality compatible RFID tags with a Proxmark3 — https://www.reddit.com/r/Creality_k2/comments/1hunqzo/introducing_proxmark3_for_cfs_create_creality/?share_id=9XuGXHh-xIv4K1VYxI5Bn
 - PROXMARK3 for CFS — https://deusrex2k.github.io/proxmark4cfs.html
+- Filament Colors Library — https://filamentcolors.xyz/library/
