@@ -83,6 +83,14 @@ static void drawActiveFieldMarker() {
 }
 
 static void drawUiRing(uint16_t color) {
+  if (color == COLOR_BLACK) {
+    tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
+                 0.0f, 360.0f, COLOR_MUTED);
+    tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R + 1, UI_RING_OUTER_R - 1,
+                 0.0f, 360.0f, COLOR_BLACK);
+    return;
+  }
+
   tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
                0.0f, 360.0f, color);
 }
@@ -203,8 +211,15 @@ void drawTagFocusProgress(float p) {
   uint16_t targetDeg = (uint16_t)(p * 360.0f);
   if (targetDeg > 360) targetDeg = 360;
   if (targetDeg > countdownLastDeg) {
-    tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
-                 (float)countdownLastDeg, (float)targetDeg, writeColor);
+    if (writeColor == COLOR_BLACK) {
+      tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
+                   (float)countdownLastDeg, (float)targetDeg, COLOR_MUTED);
+      tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R + 1, UI_RING_OUTER_R - 1,
+                   (float)countdownLastDeg, (float)targetDeg, COLOR_BLACK);
+    } else {
+      tft->fillArc(UI_CENTER_X, UI_CENTER_Y, UI_RING_INNER_R, UI_RING_OUTER_R,
+                   (float)countdownLastDeg, (float)targetDeg, writeColor);
+    }
     countdownLastDeg = targetDeg;
   }
 
