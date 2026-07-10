@@ -12,6 +12,7 @@ void setup() {
   Serial.println("[BOOT] Serial monitor online");
 
   pinMode(BTN_PIN, INPUT_PULLUP);
+  initButtonInput();
   pinMode(BUZZER_PIN, OUTPUT);
 
   pinMode(RFID_SS_PIN, OUTPUT);
